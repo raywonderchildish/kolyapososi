@@ -8,7 +8,19 @@ Simple Node.js/TypeScript setup with two entrypoints:
 ## Prerequisites
 
 - Node.js 18+
-- MongoDB available and reachable; collections are created on first write.
+- MongoDB running locally with replica set enabled; collections are created on first write.
+
+### Local MongoDB (replica set)
+
+1. Start `mongod` with a replica set name:
+   ```bash
+   mongod --replSet rs0 --dbpath /path/to/db --bind_ip localhost
+   ```
+2. In another shell, initiate the replica set once:
+   ```bash
+   mongosh --eval 'rs.initiate()'
+   ```
+3. Point `DB_URI` at that instance, e.g. `mongodb://localhost:27017/mongo_test?directConnection=true`.
 
 ## Setup
 
@@ -52,7 +64,7 @@ Run prettier:
 npm run format
 ```
 
-## Local and optional Docker usage
+## Local usage only
 
-- MongoDB is assumed running; for local dev install dependencies (`npm install`), set `DB_URI` in `.env`, then run `npm run start:app` to generate data and `npm run start:sync` (or `npm run start:sync:full`). Change streams require a replica set: start mongod with `--replSet rs0`, run `mongosh --eval "rs.initiate()"`, and set `DB_URI` like `mongodb://localhost:27017/customers?replicaSet=rs0`.
-- Docker is optional: `docker compose up -d mongo mongo-init-replica` to start MongoDB as a single-node replica set; to also run the app container use `docker compose --profile app up`. The compose file sets `DB_URI` to reach the `mongo` service; override the `command` if you prefer `start:app` or `start:sync:full`.
+- Install dependencies (`npm install`), set `DB_URI` in `.env`, then run `npm run start:app` to generate data and `npm run start:sync` (or `npm run start:sync:full`).
+- Change streams require the replica set setup described above; `DB_URI` should match your local `mongod` instance.

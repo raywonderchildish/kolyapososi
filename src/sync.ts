@@ -43,7 +43,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 async function loadResumeToken(
-  client: MongoClient,
+  client: MongoClient
 ): Promise<ResumeToken | undefined> {
   const state = client.db().collection<StateDoc>("sync_state");
   const doc = await state.findOne({ _id: STATE_ID });
@@ -52,18 +52,18 @@ async function loadResumeToken(
 
 async function persistResumeToken(
   client: MongoClient,
-  token: ResumeToken,
+  token: ResumeToken
 ): Promise<void> {
   const state = client.db().collection<StateDoc>("sync_state");
   await state.updateOne(
     { _id: STATE_ID },
     { $set: { resumeToken: token, updatedAt: new Date() } },
-    { upsert: true },
+    { upsert: true }
   );
 }
 
 function isRelevantChange(
-  change: ChangeStreamDocument<Customer>,
+  change: ChangeStreamDocument<Customer>
 ): change is
   | ChangeStreamInsertDocument<Customer>
   | ChangeStreamUpdateDocument<Customer>
@@ -86,6 +86,7 @@ async function runRealtime(): Promise<void> {
   let resumeToken = await loadResumeToken(client);
   let currentStream: ChangeStream<Customer> | null = null;
   let stopRequested = false;
+  let shuttingDown = false;
   const pending: OperationWithToken[] = [];
   let flushing = false;
   const flushTimer = setInterval(() => {
@@ -97,13 +98,14 @@ async function runRealtime(): Promise<void> {
       return;
     }
     stopRequested = true;
+    shuttingDown = true;
     if (flushTimer) {
       clearInterval(flushTimer);
     }
     if (currentStream) {
       await currentStream.close();
     }
-    await flushBatch();
+    await flushBatch({ allowRetry: false });
   };
 
   process.once("SIGINT", stop);
@@ -111,7 +113,10 @@ async function runRealtime(): Promise<void> {
 
   console.log("Starting realtime sync...");
 
-  async function flushBatch(): Promise<void> {
+  async function flushBatch(
+    options: { allowRetry?: boolean } = {}
+  ): Promise<void> {
+    const { allowRetry = true } = options;
     if (flushing || pending.length === 0) {
       return;
     }
@@ -123,7 +128,7 @@ async function runRealtime(): Promise<void> {
     try {
       await target.bulkWrite(
         operations.map((item) => item.operation),
-        { ordered: false },
+        { ordered: false }
       );
 
       if (lastToken) {
@@ -131,11 +136,15 @@ async function runRealtime(): Promise<void> {
         resumeToken = lastToken;
       }
     } catch (error) {
-      console.error("bulkWrite failed, will retry", error);
-      const retryQueue = operations.concat(pending);
-      pending.length = 0;
-      pending.push(...retryQueue);
-      await sleep(RETRY_DELAY_MS);
+      if (allowRetry && !stopRequested) {
+        console.error("bulkWrite failed, will retry", error);
+        const retryQueue = operations.concat(pending);
+        pending.length = 0;
+        pending.push(...retryQueue);
+        await sleep(RETRY_DELAY_MS);
+      } else {
+        console.warn("Skipping bulkWrite retry during shutdown", error);
+      }
     } finally {
       flushing = false;
     }
@@ -158,7 +167,7 @@ async function runRealtime(): Promise<void> {
 
     try {
       console.log(
-        resumeToken ? "Resuming change stream" : "Listening from now",
+        resumeToken ? "Resuming change stream" : "Listening from now"
       );
       for await (const change of currentStream) {
         if (stopRequested) {
@@ -185,6 +194,9 @@ async function runRealtime(): Promise<void> {
         }
       }
     } catch (error) {
+      if (stopRequested) {
+        break;
+      }
       console.error("Change stream error, retrying shortly", error);
       await flushBatch();
       await sleep(RECONNECT_DELAY_MS);
@@ -197,7 +209,7 @@ async function runRealtime(): Promise<void> {
     }
   }
 
-  await flushBatch();
+  await flushBatch({ allowRetry: !shuttingDown });
   try {
     await client.close();
   } catch (error) {
@@ -255,7 +267,7 @@ async function runFullReindex(): Promise<void> {
 
 async function writeBatch(
   docs: Customer[],
-  target: Collection<Customer>,
+  target: Collection<Customer>
 ): Promise<void> {
   const operations: AnyBulkWriteOperation<Customer>[] = docs.map((doc) => {
     const anonymised = anonymizeCustomer(doc);
